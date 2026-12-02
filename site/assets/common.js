@@ -6,6 +6,9 @@ export const CAT_MAP = {
   instagram: "인스타",
   dessert: "디저트",
 };
+// World's 100 Best Coffee Shops pick — a badge on the card, not a filter tab (the tab row is 5 columns)
+export const TOP100 = "top100";
+export const TAG_LABELS = { ...CAT_MAP, [TOP100]: "100대" };
 
 export const $ = (id) => document.getElementById(id);
 

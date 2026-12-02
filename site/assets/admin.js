@@ -4,7 +4,7 @@
 //   공개 중 [내리기] · 내린 것 [되살리기] [완전 삭제] · 오류 제보 · 공지 · CSV
 import {
   $,
-  CAT_MAP,
+  TAG_LABELS,
   ERROR_MESSAGES,
   fetchNotice,
   formatDate,
@@ -140,7 +140,7 @@ function badges(tab, cafe) {
     cafe.oakerman_pick && ["오커맨픽", ""],
     !hasCoords(cafe) && ["좌표 없음", "tag-warn"],
     dup && [`같은 주소: ${dup.name}`, "tag-warn"],
-    ...(cafe.category || []).map((c) => [CAT_MAP[c] || c, "tag-soft"]),
+    ...(cafe.category || []).map((c) => [TAG_LABELS[c] || c, "tag-soft"]),
   ].filter(Boolean);
 }
 
