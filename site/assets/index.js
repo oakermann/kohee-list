@@ -1,6 +1,8 @@
 import {
   $,
   CAT_MAP,
+  TAG_LABELS,
+  TOP100,
   api,
   favoriteIds,
   fetchNotice,
@@ -39,13 +41,14 @@ function tagSpan(className, text) {
   return item;
 }
 
-// '오커맨픽' first, then the category tags.
+// '오커맨픽', then '100대' (a category key with no filter tab), then the category tags.
 function fillTags(container, cafe) {
-  const tags = cafeCategories(cafe).map((key) =>
-    tagSpan("tag-small", CAT_MAP[key]),
-  );
-  if (cafe.oakerman_pick)
-    tags.unshift(tagSpan("tag-small tag-pick", "오커맨픽"));
+  const tags = [
+    cafe.oakerman_pick && tagSpan("tag-small tag-pick", "오커맨픽"),
+    cafe.category.includes(TOP100) &&
+      tagSpan("tag-small tag-top100", TAG_LABELS[TOP100]),
+    ...cafeCategories(cafe).map((key) => tagSpan("tag-small", CAT_MAP[key])),
+  ].filter(Boolean);
   container.replaceChildren(...tags);
 }
 

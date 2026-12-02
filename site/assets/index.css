@@ -250,6 +250,12 @@ h1 {
   letter-spacing: 0.02em;
   box-shadow: var(--shadow-sm);
 }
+.tag-top100 {
+  background: var(--point);
+  color: var(--ink);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+}
 .sig-inline {
   display: block;
   margin-top: 4px;

@@ -21,7 +21,14 @@ import {
   text,
 } from "./shared.js";
 
-const CATEGORIES = ["espresso", "drip", "decaf", "instagram", "dessert"];
+const CATEGORIES = [
+  "espresso",
+  "drip",
+  "decaf",
+  "instagram",
+  "dessert",
+  "top100",
+];
 // No login, so flooding is stopped by a site-wide daily cap — reports only show once the admin publishes them anyway.
 export const SUBMIT_DAILY_CAP = 30;
 // Every cafe is in South Korea. Outside this box = a typo or swapped/copied lat and lng (0 = no coordinates yet).
