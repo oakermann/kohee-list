@@ -21,14 +21,9 @@ import {
   text,
 } from "./shared.js";
 
-const CATEGORIES = [
-  "espresso",
-  "drip",
-  "decaf",
-  "instagram",
-  "dessert",
-  "top100",
-];
+// The report form's choices. top100 is an editorial badge like oakerman_pick — admin only.
+const REPORT_CATEGORIES = ["espresso", "drip", "decaf", "instagram", "dessert"];
+const CATEGORIES = [...REPORT_CATEGORIES, "top100"];
 // No login, so flooding is stopped by a site-wide daily cap — reports only show once the admin publishes them anyway.
 export const SUBMIT_DAILY_CAP = 30;
 // Every cafe is in South Korea. Outside this box = a typo or swapped/copied lat and lng (0 = no coordinates yet).
@@ -72,9 +67,9 @@ function toAdminCafe(row) {
   };
 }
 
-function parseCategories(value) {
+function parseCategories(value, allowed) {
   const categories = parseJsonArray(value);
-  if (categories.some((category) => !CATEGORIES.includes(category))) {
+  if (categories.some((category) => !allowed.includes(category))) {
     throw new HttpError(400, "Invalid category value");
   }
   return categories;
@@ -115,7 +110,7 @@ function assertCoords(cafe) {
   }
 }
 
-export function normalizeCafe(body) {
+export function normalizeCafe(body, categories = CATEGORIES) {
   const cafe = {
     name: cleanText(body.name, 120),
     address: cleanText(body.address, 200),
@@ -129,7 +124,7 @@ export function normalizeCafe(body) {
     region: cleanText(body.region, 80),
     region_distance_m: cleanNumber(body.region_distance_m),
     memo: cleanText(body.memo, 500),
-    category: JSON.stringify(parseCategories(body.category)),
+    category: JSON.stringify(parseCategories(body.category, categories)),
     oakerman_pick: body.oakerman_pick ? 1 : 0,
   };
   if (!cafe.name || !cafe.address || !cafe.desc) {
@@ -252,12 +247,15 @@ async function coordsFromAddress(address, key) {
 export async function submitCafe(req, env) {
   const body = await readJson(req);
   const clientId = cleanClientId(body.client_id);
-  const cafe = normalizeCafe({
-    name: body.name,
-    address: body.address,
-    desc: body.desc,
-    category: body.category,
-  });
+  const cafe = normalizeCafe(
+    {
+      name: body.name,
+      address: body.address,
+      desc: body.desc,
+      category: body.category,
+    },
+    REPORT_CATEGORIES,
+  );
   await assertUnderDailyCap(env, "cafes");
   await assertNewAddress(env, cafe.address);
   Object.assign(
