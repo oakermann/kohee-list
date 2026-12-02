@@ -145,6 +145,16 @@ const row = (id) =>
     400,
     "client_id 없으면 거절",
   );
+  assert.equal(
+    (
+      await call("POST", "/submit", {
+        ...cafe({ category: ["top100"] }),
+        client_id: CLIENT,
+      })
+    ).status,
+    400,
+    "TOP100 배지는 관리자만",
+  );
   const submitted = await call("POST", "/submit", {
     ...cafe({ lat: 99, lng: 99 }),
     client_id: CLIENT,
