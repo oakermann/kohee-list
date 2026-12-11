@@ -32,7 +32,7 @@ const dbChanged = out("diff", "--name-only", prev, head)
   .some((f) => f.startsWith("migrations/") || f === "schema.sql");
 if (dbChanged && !process.argv.includes("--schema-applied")) {
   fail(
-    "migrations/ or schema.sql changed since `live`. Back up (wrangler d1 export kohee-list --remote), " +
+    "migrations/ or schema.sql changed since `live`. Back up (npx --yes wrangler@4 d1 export kohee-list --remote --output <file>), " +
       "run `npm run migrate:apply`, then `npm run deploy -- --schema-applied`.",
   );
 }

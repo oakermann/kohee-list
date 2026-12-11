@@ -71,7 +71,7 @@ nothing is inserted (batch). There is no path that edits existing cafes.
 - After merging to main, on the owner's Mac: `npm run deploy` — checks main is clean and equals origin/main, tests, Pages deploy
   with the local `wrangler login`, `npm run smoke:check` (retried while Functions propagate), then moves the `live` tag.
   No Cloudflare token exists in GitHub.
-- If `migrations/` or `schema.sql` changed since `live`, deploy refuses: back up (`wrangler d1 export kohee-list --remote`) →
+- If `migrations/` or `schema.sql` changed since `live`, deploy refuses: back up (`npx --yes wrangler@4 d1 export kohee-list --remote --output <file>`) →
   `npm run migrate:list` → `npm run migrate:apply` → `npm run deploy -- --schema-applied`
 - Revert: PR with `git revert -m 1 <merge sha>`, merge, deploy again. `live` is the commit currently deployed.
 - Screen files are `Cache-Control: no-cache` (revalidated every time, 304 if unchanged) — do not bump `?v=`
