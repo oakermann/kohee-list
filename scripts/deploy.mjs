@@ -52,29 +52,29 @@ run("npx", [
 ]);
 // `live` = what is deployed, whether or not the smoke check passes
 run("git", ["tag", "-f", "live", head]);
-let tagPushed = true;
+const problems = [];
 try {
   run("git", ["push", "-f", "origin", "refs/tags/live"]);
 } catch {
-  tagPushed = false; // still smoke-check the deployed site, then say how to finish
+  problems.push(
+    "pushing the `live` tag failed. Run: git push -f origin refs/tags/live (until then the remote tag is stale)",
+  );
 }
 
-let ok = false;
-for (let i = 1; i <= SMOKE_TRIES && !ok; i += 1) {
+let smokeOk = false;
+for (let i = 1; i <= SMOKE_TRIES && !smokeOk; i += 1) {
   try {
     run("npm", ["run", "smoke:check"]);
-    ok = true;
+    smokeOk = true;
   } catch {
     if (i < SMOKE_TRIES) await new Promise((r) => setTimeout(r, SMOKE_WAIT_MS));
   }
 }
-if (!ok)
-  fail(
+if (!smokeOk)
+  problems.push(
     `smoke check failed on the live site. Previous live commit: ${prev} (revert PR, then deploy again)`,
   );
 
-if (!tagPushed)
-  fail(
-    "deployed, but pushing the `live` tag failed. Run: git push -f origin refs/tags/live (until then the remote `live` tag is stale)",
-  );
+if (problems.length)
+  fail(`deployed ${head.slice(0, 7)}, but ${problems.join("; and ")}`);
 console.log(`deployed ${head.slice(0, 7)} (was ${prev.slice(0, 7)}), smoke ok`);
