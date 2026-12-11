@@ -20,7 +20,9 @@ const head = out("rev-parse", "HEAD");
 if (head !== out("rev-parse", "origin/main"))
   fail("main differs from origin/main (pull or push first)");
 
-const prev = out("rev-parse", "--verify", "--quiet", "live^{commit}") || "";
+const prev = out("tag", "--list", "live")
+  ? out("rev-parse", "live^{commit}")
+  : "";
 if (!prev)
   fail(
     "no `live` tag: create it at the commit that is deployed (git tag live <sha>)",
