@@ -68,9 +68,12 @@ nothing is inserted (batch). There is no path that edits existing cafes.
 ## Deploy
 
 - PR and main: `.github/workflows/check.yml` — `npm test`, formatting, repo safety (no backups or DB files committed)
-- Merge to main: `deploy.yml` — Pages deploy + `npm run smoke:check` (live site)
-- Pushes that include DB structure changes (`migrations/`, `schema.sql`) are not deployed: back up
-  (`wrangler d1 export kohee-list --remote`) → `d1-migrate.yml` (apply) → run Deploy manually
+- After merging to main, on the owner's Mac: `npm run deploy` — checks main is clean and equals origin/main, tests, Pages deploy
+  with the local `wrangler login`, `npm run smoke:check` (retried while Functions propagate), then moves the `live` tag.
+  No Cloudflare token exists in GitHub.
+- If `migrations/` or `schema.sql` changed since `live`, deploy refuses: back up (`wrangler d1 export kohee-list --remote`) →
+  `npm run migrate:list` → `npm run migrate:apply` → `npm run deploy -- --schema-applied`
+- Revert: PR with `git revert -m 1 <merge sha>`, merge, deploy again. `live` is the commit currently deployed.
 - Screen files are `Cache-Control: no-cache` (revalidated every time, 304 if unchanged) — do not bump `?v=`
 
 ## Local
