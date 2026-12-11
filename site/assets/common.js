@@ -147,6 +147,9 @@ const CITIES = [
   "경남",
   "제주",
 ];
+// Road name + building number ("연무장3길 9", "양재대로 83길 14"); a floor ("1층") is not a building number.
+const ROAD_ADDRESS =
+  /([가-힣\d]+(?:로|길)(?:\s?\d+번?[가-힣]?길)?)\s*(\d+(?:-\d+)?)(?![\d층길가번])/;
 // How long the Naver Map app gets to take over before the web map opens instead.
 const NAVER_APP_WAIT_MS = 1800;
 
@@ -155,12 +158,29 @@ function getCity(address) {
   return CITIES.find((city) => first.includes(city)) || first;
 }
 
-// Name + city: keyword search for cafes without a stored place URL.
-function naverSearchUrls(cafe) {
-  const query = encodeURIComponent(`${cafe.name} ${getCity(cafe.address)}`);
+// Name + road address: right place first for 133 of 140 public cafes (130 open it directly); name + city 129
+// (94 directly), showing another branch or shop first for same-named places (12/11). City when no road address.
+export function naverQuery(cafe) {
+  const road = String(cafe.address || "").match(ROAD_ADDRESS);
+  const where = road
+    ? `${road[1].replace(/\s/g, "")} ${road[2]}`
+    : getCity(cafe.address);
+  return `${cafe.name} ${where}`;
+}
+
+// The cafe's web map link: the stored place URL, else the keyword search.
+export function naverWebUrl(cafe) {
+  return (
+    safeHttpUrl(cafe.naver_url) ||
+    `https://map.naver.com/p/search/${encodeURIComponent(naverQuery(cafe))}`
+  );
+}
+
+// Keyword search in the Naver Map app, for cafes without a stored place URL.
+function naverAppUrls(cafe) {
+  const query = encodeURIComponent(naverQuery(cafe));
   const appName = encodeURIComponent(location.href.split("#")[0]);
   return {
-    webUrl: `https://map.naver.com/p/search/${query}`,
     appUrl: `nmap://search?query=${query}&appname=${appName}`,
     intentUrl: `intent://search?query=${query}&appname=${appName}#Intent;scheme=nmap;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.nhn.android.nmap;end`,
   };
@@ -192,26 +212,26 @@ export function openNaverMapForCafe(cafe) {
   const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
   // A stored place URL wins — keyword search can show the wrong branch first for same-named branches (e.g. Daegu
   // 수평적관계, 3 branches). On phones Naver hands a place URL to the app itself.
-  const savedUrl = String(cafe.naver_url || "").trim();
-  if (savedUrl) {
-    if (isAndroid || isIOS) window.location.href = savedUrl;
-    else window.open(savedUrl, "_blank", "noopener");
+  const webUrl = naverWebUrl(cafe);
+  if (safeHttpUrl(cafe.naver_url)) {
+    if (isAndroid || isIOS) window.location.href = webUrl;
+    else window.open(webUrl, "_blank", "noopener");
     return;
   }
-  const { webUrl, appUrl, intentUrl } = naverSearchUrls(cafe);
+  const { appUrl, intentUrl } = naverAppUrls(cafe);
   if (isAndroid) openMobileNaverMap(intentUrl, webUrl);
   else if (isIOS) openMobileNaverMap(appUrl, webUrl);
   else window.open(webUrl, "_blank", "noopener");
 }
 
-// Web Share with the cafe's Naver Map search link, else copy the text.
+// Web Share with the cafe's Naver Map link (stored place first), else copy the text.
 export async function shareCafe(cafe) {
   const text = `[코히 리스트] ${cafe.name}\n주소: ${cafe.address}`;
   if (navigator.share) {
     await navigator.share({
       title: "코히 리스트 공유",
       text,
-      url: naverSearchUrls(cafe).webUrl,
+      url: naverWebUrl(cafe),
     });
     return "shared";
   }
