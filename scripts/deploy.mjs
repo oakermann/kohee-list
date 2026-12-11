@@ -52,7 +52,12 @@ run("npx", [
 ]);
 // `live` = what is deployed, whether or not the smoke check passes
 run("git", ["tag", "-f", "live", head]);
-run("git", ["push", "-f", "origin", "refs/tags/live"]);
+let tagPushed = true;
+try {
+  run("git", ["push", "-f", "origin", "refs/tags/live"]);
+} catch {
+  tagPushed = false; // still smoke-check the deployed site, then say how to finish
+}
 
 let ok = false;
 for (let i = 1; i <= SMOKE_TRIES && !ok; i += 1) {
@@ -68,4 +73,8 @@ if (!ok)
     `smoke check failed on the live site. Previous live commit: ${prev} (revert PR, then deploy again)`,
   );
 
+if (!tagPushed)
+  fail(
+    "deployed, but pushing the `live` tag failed. Run: git push -f origin refs/tags/live (until then the remote `live` tag is stale)",
+  );
 console.log(`deployed ${head.slice(0, 7)} (was ${prev.slice(0, 7)}), smoke ok`);
