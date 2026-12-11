@@ -7,7 +7,10 @@
     "format": "prettier --write \"*.{html,json,md,toml}\" \"docs/**/*.md\" \".github/workflows/*.yml\" \"server/**/*.js\" \"functions/**/*.js\" \"site/**/*.{html,js,css}\" \"scripts/**/*.mjs\" --end-of-line auto --ignore-unknown",
     "format:check": "prettier --check \"*.{html,json,md,toml}\" \"docs/**/*.md\" \".github/workflows/*.yml\" \"server/**/*.js\" \"functions/**/*.js\" \"site/**/*.{html,js,css}\" \"scripts/**/*.mjs\" --end-of-line auto --ignore-unknown",
     "check:repo-safety": "node scripts/check-repo-safety.mjs",
-    "smoke:check": "node scripts/smoke-check.mjs"
+    "smoke:check": "node scripts/smoke-check.mjs",
+    "deploy": "node scripts/deploy.mjs",
+    "migrate:list": "npx --yes wrangler@4 d1 migrations list kohee-list --remote",
+    "migrate:apply": "npx --yes wrangler@4 d1 migrations apply kohee-list --remote"
   },
   "devDependencies": {
     "prettier": "^3.8.3"
