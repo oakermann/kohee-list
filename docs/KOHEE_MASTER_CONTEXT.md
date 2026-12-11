@@ -19,6 +19,15 @@ Cafe states:
 - **removed** = `deleted_at` set — discarded reports, unpublished cafes. Restoring returns the original state; only removed ones can be deleted for good
 - Publishing needs coordinates (lat/lng) — coordinate 0 silently drops out of 'near me'
 
+Listing rules (owner 2026-12-12):
+
+- A cafe is listed at a **permanent** shop address only. Pop-up, irregular or temporary addresses are never listed:
+  use the brand's permanent location (a regular department-store counter counts) or drop that address.
+- Name, address and `naver_url` follow the shop's current Naver place. A shop that moved gets its new address,
+  coordinates and nearest station; a shop closed on evidence is unpublished (`deleted_at` + reason), never deleted.
+- The `top100` badge sits only on the branch the official World's 100 Best Coffee Shops page names (its listed
+  address); if it names none, the flagship. The description states the list, year and rank.
+
 Public responses never expose the ops memo, reporter token, report reason or status columns (`scripts/test-api.mjs` guards this).
 
 ## People
