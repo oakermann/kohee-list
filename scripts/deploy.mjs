@@ -50,6 +50,9 @@ run("npx", [
   "--branch",
   "main",
 ]);
+// `live` = what is deployed, whether or not the smoke check passes
+run("git", ["tag", "-f", "live", head]);
+run("git", ["push", "-f", "origin", "refs/tags/live"]);
 
 let ok = false;
 for (let i = 1; i <= SMOKE_TRIES && !ok; i += 1) {
@@ -65,6 +68,4 @@ if (!ok)
     `smoke check failed on the live site. Previous live commit: ${prev} (revert PR, then deploy again)`,
   );
 
-run("git", ["tag", "-f", "live", head]);
-run("git", ["push", "-f", "origin", "refs/tags/live"]);
 console.log(`deployed ${head.slice(0, 7)} (was ${prev.slice(0, 7)}), smoke ok`);
