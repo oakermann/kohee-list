@@ -404,21 +404,28 @@ footer {
   font-weight: 700;
   color: var(--muted);
 }
+/* Star: a bare 24px glyph level with the tags; ::after widens the touch area to --tap */
 .fav-btn {
-  flex: 0 0 auto;
-  min-width: var(--tap);
-  min-height: var(--tap);
-  border: none;
-  background: transparent;
-  font-size: 1.45rem;
-  font-weight: 900;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
+  --star: 24px;
+  position: relative;
+  flex: none;
+  width: var(--star);
+  min-width: 0;
+  height: var(--star);
+  min-height: 0;
   padding: 0;
+  border: none;
   box-shadow: none;
+  background: none;
+  font-size: 1.25rem;
+  line-height: var(--star);
+  text-align: center;
+  cursor: pointer;
+}
+.fav-btn::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--star) - var(--tap)) / 2);
 }
 .fav-btn.is-on {
   color: var(--point);
@@ -562,6 +569,7 @@ footer {
   display: none;
 }
 .modal-title {
+  outline: none; /* focused by script only, never by Tab */
   font-size: var(--fs-xl);
   font-weight: 900;
   border-bottom: var(--thick) solid var(--border);
