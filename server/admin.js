@@ -58,9 +58,12 @@ export function adminOnly(handler) {
 export async function adminLogin(req, env) {
   if (!env.ADMIN_PASSWORD)
     throw new HttpError(500, "ADMIN_PASSWORD is not configured");
-  // Checked before the body is read: while locked, every attempt gets the same 429.
-  const failures = await loginFailures(env);
-  if (failures.count >= LOGIN_MAX_FAILURES && failures.resetAt > Date.now()) {
+  const { password } = await readJson(req);
+  // This attempt is counted before anything is compared, in the same statement that reads the count:
+  // a burst of parallel guesses cannot all compare before one is counted. Over the limit: 429 without
+  // comparing, and the attempts inside a locked window count up without extending resetAt.
+  const failures = await countLoginFailure(env);
+  if (failures.count > LOGIN_MAX_FAILURES) {
     const minutes = Math.max(
       1,
       Math.ceil((failures.resetAt - Date.now()) / 60000),
@@ -71,16 +74,12 @@ export async function adminLogin(req, env) {
       "LOGIN_LOCKED",
     );
   }
-  const { password } = await readJson(req);
   // Compare hashes — finishes in the same time even if lengths differ.
   const ok = safeEqual(
     await sha256Hex(String(password ?? "")),
     await sha256Hex(env.ADMIN_PASSWORD),
   );
-  if (!ok) {
-    await countLoginFailure(env);
-    throw new HttpError(401, "Wrong password", "INVALID_CREDENTIALS");
-  }
+  if (!ok) throw new HttpError(401, "Wrong password", "INVALID_CREDENTIALS");
   // A correct login clears the counter, so a later guessing spree starts from zero.
   await env.DB.prepare("DELETE FROM settings WHERE key = ?")
     .bind(LOGIN_FAIL_KEY)
@@ -96,25 +95,13 @@ export async function adminLogin(req, env) {
   });
 }
 
-async function loginFailures(env) {
-  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?")
-    .bind(LOGIN_FAIL_KEY)
-    .first();
-  if (!row) return { count: 0, resetAt: 0 };
-  try {
-    const { count, resetAt } = JSON.parse(row.value);
-    return { count: Number(count) || 0, resetAt: Number(resetAt) || 0 };
-  } catch {
-    return { count: 0, resetAt: 0 };
-  }
-}
-
-// One statement: count up inside the window, or start a new window once resetAt passed. The count never
-// depends on a read-then-write, so parallel guesses cannot slip past it.
+// One statement: count this attempt up inside the window, or start a new window once resetAt passed, and
+// RETURN the new count and resetAt. The count never depends on a read-then-write, so parallel guesses
+// cannot slip past it, and a locked window is never extended by the attempts inside it.
 async function countLoginFailure(env) {
   const now = Date.now();
   const resetAt = now + LOGIN_WINDOW_MS;
-  await env.DB.prepare(
+  const row = await env.DB.prepare(
     `INSERT INTO settings (key, value, updated_at)
      VALUES (?, json_object('count', 1, 'resetAt', ?), ?)
      ON CONFLICT(key) DO UPDATE SET
@@ -126,10 +113,17 @@ async function countLoginFailure(env) {
            'resetAt', json_extract(settings.value, '$.resetAt')
          )
        END,
-       updated_at = ?`,
+       updated_at = ?
+     RETURNING
+       json_extract(value, '$.count') AS "count",
+       json_extract(value, '$.resetAt') AS "resetAt"`,
   )
     .bind(LOGIN_FAIL_KEY, resetAt, nowIso(), now, resetAt, nowIso())
-    .run();
+    .first();
+  return {
+    count: Number(row?.count) || 0,
+    resetAt: Number(row?.resetAt) || 0,
+  };
 }
 
 export function adminLogout() {

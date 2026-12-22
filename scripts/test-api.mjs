@@ -162,24 +162,32 @@ const row = (id) =>
   // The row is stored, but no response exposes it — only the notice is ever read back from settings.
   assert.equal((await call("GET", "/notice")).body, "");
 
-  // Parallel guesses count atomically: the counter equals the number of 401s, never less.
-  const burst = await Promise.all(Array.from({ length: 25 }, wrong));
+  // A burst of parallel wrong guesses: each attempt is counted in its own statement before anything is
+  // compared, so exactly the first 20 get a 401 and the other 80 are locked out — no read-then-write
+  // for the burst to slip through.
+  const burst = await Promise.all(Array.from({ length: 100 }, wrong));
   const statuses = burst.map((r) => r.status);
-  assert.ok(statuses.every((s) => s === 401 || s === 429));
+  assert.equal(statuses.filter((s) => s === 401).length, 20);
+  assert.equal(statuses.filter((s) => s === 429).length, 80);
   const counted = counter();
-  assert.equal(counted.count, statuses.filter((s) => s === 401).length);
-  assert.ok(counted.count >= 20, `count ${counted.count}`);
+  assert.equal(counted.count, 100); // every attempt counts, locked ones too
   assert.ok(counted.resetAt > Date.now());
 
-  // Locked: even the right password gets the 429 with a Korean message.
-  const locked = await call(
+  // Attempt 21 on a full count: the correct password gets the 429 with a Korean message, never compared —
+  // and the attempt while locked counts up (21) without extending the window.
+  setCounter({ count: 20, resetAt: Date.now() + 60000 });
+  const resetAt = counter().resetAt;
+  const early = await call(
     "POST",
     "/admin/login",
     { password: env.ADMIN_PASSWORD },
     { cookie: "" },
   );
-  assert.equal(locked.status, 429);
-  assert.match(locked.body.error, /로그인 시도가 많습니다/);
+  assert.equal(early.status, 429);
+  assert.match(early.body.error, /로그인 시도가 많습니다/);
+  const held = counter();
+  assert.equal(held.count, 21);
+  assert.equal(held.resetAt, resetAt);
 
   // The window ends: the next wrong password starts a fresh window at 1.
   setCounter({ count: 20, resetAt: Date.now() - 1 });

@@ -28,11 +28,34 @@ for (const page of [...PAGES, "privacy", "404"]) {
   const html = read(`site/${page}.html`);
   assert.match(
     html,
-    /href="privacy\.html"[^>]*>[^<]*개인정보 처리방침/,
+    /href="\/?privacy\.html"[^>]*>[^<]*개인정보 처리방침/,
     `${page}.html privacy link`,
   );
   assert.doesNotMatch(html, /login\.html|\?v=/, `${page}.html stale reference`);
 }
+
+// 404.html serves nested paths (/foo/bar) too — "./assets/…" and "index.html" would resolve against
+// the wrong folder, so its links must be root-absolute.
+const notFound = read("site/404.html");
+for (const href of [
+  "/assets/base.css",
+  "/assets/404.css",
+  "/",
+  "/privacy.html",
+])
+  assert.ok(notFound.includes(`href="${href}"`), `404.html link ${href}`);
+assert.doesNotMatch(
+  notFound,
+  /href="\.|href="index\.html/,
+  "404.html relative link",
+);
+
+// The home description and og:description carry the same words — a fact the owner confirmed.
+const home = read("site/index.html");
+const HOME_DESC =
+  "오커맨이 고른 전국 카페 목록. 카페명·주소·지하철역으로 찾고, 네이버 지도로 바로 엽니다.";
+assert.equal(home.split(`content="${HOME_DESC}"`).length - 1, 2);
+assert.doesNotMatch(home, /직접 가보고/);
 
 const headers = read("site/_headers");
 // Blocking location kills 'near me' entirely in Chrome/Edge on desktop (10/21).
@@ -406,16 +429,20 @@ const sorted = (ids) => [...ids].sort();
     sorted(searchIds(env, "제주")),
   );
   assert.deepEqual(sorted(searchIds(env, "제주")), ["c6", "c7"]);
-  // A word ending in 역 finds the same set without the 역.
+  // 서울역: a loaded cafe has 서울역 as its region, so the bare 서울 is not tried — 서울역 cafes only.
+  assert.deepEqual(searchIds(env, "서울역"), ["c1"]);
+  // 강남역: no 강남역 region and 강남 is no province short name — the bare word finds 강남 in region or address.
   assert.deepEqual(sorted(searchIds(env, "강남역")), ["c4", "c5"]);
   assert.deepEqual(
     sorted(searchIds(env, "강남역")),
     sorted(searchIds(env, "강남")),
   );
+  // 부산역: no 부산역 region, but 부산 is a province short name — no 부산-wide address list.
+  assert.deepEqual(searchIds(env, "부산역"), []);
+  assert.deepEqual(sorted(searchIds(env, "부산")), ["c8", "c9"]);
   // Every word must match; the exact region match ranks first.
   assert.deepEqual(searchIds(env, "성수 디저트"), ["c2"]);
   assert.deepEqual(sorted(searchIds(env, "서울 드립")), ["c1", "c2", "c3"]);
-  assert.equal(searchIds(env, "서울역")[0], "c1");
   // Tag labels: TOP100 and 오커맨픽.
   assert.deepEqual(sorted(searchIds(env, "TOP100")), ["c3", "c4", "c6", "c9"]);
   assert.deepEqual(searchIds(env, "오커맨픽"), ["c1"]);

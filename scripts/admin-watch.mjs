@@ -135,6 +135,8 @@ async function readQueues() {
   const { stdout } = await promisify(execFile)(
     "npx",
     [
+      // --yes: the unattended launchd job must never wait on the install prompt.
+      "--yes",
       "wrangler@4",
       "d1",
       "execute",

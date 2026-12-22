@@ -16,6 +16,8 @@ let data = [];
 let selectedCategory = null;
 let nearbyMode = false;
 let dataFailed = false; // the /api/data load failed — its error stays on screen through searches and tabs
+// Regions the loaded cafes know (station names), computed once per load — the 역 search fallback asks it.
+let knownRegions = new Set();
 
 // Ask only once: precise GPS is slow indoors and on PCs, and a location less than 1 minute old is reused.
 const GEO_OPTIONS = {
@@ -186,6 +188,7 @@ async function loadData() {
     const response = await api("/data");
     if (!response.ok) throw new Error(`/data HTTP ${response.status}`);
     data = await response.json();
+    knownRegions = new Set(data.map((cafe) => shortProvince(cafe.region)));
   } catch (error) {
     console.error("cafe data load failed", error);
     dataFailed = true;
@@ -221,6 +224,8 @@ const PROVINCES = {
   제주특별자치도: "제주",
   제주도: "제주",
 };
+// The province short names themselves — a 역 word over one of them is the station, not the province.
+const PROVINCE_SHORTS = new Set(Object.values(PROVINCES));
 
 function shortProvince(text) {
   let out = String(text || "").toLowerCase();
@@ -235,8 +240,9 @@ function shortProvince(text) {
 // "서울" is the prefix of "서울역", and every Seoul cafe's address starts with "서울", so a plain
 // contains check cannot tell them apart and scatters the 서울역 cafes among all the Seoul ones.
 // Region is the only column that knows which is which, so an exact region match ranks first, a
-// region match after the name, an address match after that. Typing "서울역" gathers cafes whose
-// region matches exactly at the top; typing "서울" puts the 서울역 cafes before the other Seoul cafes.
+// region match after the name, an address match after that. The 역 word's bare fallback (강남역 →
+// 강남) is tried only when no loaded cafe has that station as its region (서울역: only its own
+// cafes) and the bare word is no province short name (부산역: no 부산-wide address list).
 function matchScore(cafe, query) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return 1; // no words: every cafe lists, in data order
@@ -266,12 +272,15 @@ function wordScore(cafe, rawWord) {
     desc.includes(word) ||
       tagLabels(cafe).some((label) => label.toLowerCase().includes(word)),
   );
-  // "강남역" also finds the 강남 cafes: a word ending in 역 matches region and address without it.
+  // "강남역" also finds the 강남 cafes: a word ending in 역 falls back to region and address without
+  // the 역 — but only when no cafe has that station as its region (서울역: its own cafes only) and
+  // the bare word is no province short name (부산역: not a 부산-wide address list).
   if (word.endsWith("역") && word.length > 1) {
     const bare = word.slice(0, -1);
-    hit(5, region === bare);
-    hit(3, region.includes(bare));
-    hit(2, address.includes(bare));
+    if (!knownRegions.has(word) && !PROVINCE_SHORTS.has(bare)) {
+      hit(3, region.includes(bare));
+      hit(2, address.includes(bare));
+    }
   }
   return score;
 }
