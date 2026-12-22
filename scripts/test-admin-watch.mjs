@@ -1,5 +1,6 @@
 // Admin watch tests — the pure parts only (no wrangler, network, hub or state file).
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import {
   FAR_M,
   distanceProblem,
@@ -18,6 +19,12 @@ import {
   queueLines,
   queueNews,
 } from "./admin-watch.mjs";
+
+// The unattended launchd job must never hang on the npx install prompt.
+assert.match(
+  fs.readFileSync("scripts/admin-watch.mjs", "utf8"),
+  /"npx",\s*\[[\s\S]*?"--yes",\s*"wrangler@4"/,
+);
 
 const seoul = { lat: 37.5665, lng: 126.978 };
 const busan = { lat: 35.1796, lng: 129.0756 };

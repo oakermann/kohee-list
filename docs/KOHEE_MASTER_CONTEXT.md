@@ -10,7 +10,7 @@ No worker, accounts, sessions or IP collection (2026-10-21, migration 0011).
 | --------------- | ------------------------------------------------------ |
 | `cafes`         | public cafes, candidates and user reports in one table |
 | `error_reports` | error reports and operator answers (same row)          |
-| `settings`      | main notice                                            |
+| `settings`      | main notice, admin login failure counter               |
 
 Cafe states:
 
@@ -37,24 +37,38 @@ Public responses never expose the ops memo, reporter token, report reason or sta
   Flooding is stopped by a site-wide daily cap (`SUBMIT_DAILY_CAP`) — reports only show once the admin publishes them anyway.
 - **Admin**: one password (Pages secret `ADMIN_PASSWORD`). Login gives an `expiry.signature` cookie (HttpOnly, Secure,
   SameSite=Strict, signing key = password). Changing the password invalidates every cookie.
+  Wrong passwords are counted in `settings` (key `admin_login_failures`, `{count, resetAt}` — no IPs): after 20 wrong
+  passwords inside a 10-minute window every login attempt answers 429 with a Korean message until the window ends;
+  a correct login clears the row. Logged-in cookies are not affected.
   `wrangler pages secret put ADMIN_PASSWORD --project-name kohee`
 
 ## Ops console (`/admin`)
 
-Home = ops (choose a column): new [publish][discard] · public [unpublish] · removed [restore][delete for good] ·
-error reports · notice · CSV import · visitors (Cloudflare Web Analytics). Tapping a card edits it.
-Coordinates are auto-filled from the address (`/api/geocode`, admin only). Coordinates outside South Korea (lat 33–39, lng 124–132) are refused on save.
-'new' also has [한꺼번에 공개]: the candidates that already have coordinates, ticked in an in-page dialog, published through the
-same path as one publish (`/api/publish-many`), with each row's result shown.
+Seven tabs; tapping a cafe row edits it. The top bar keeps 방문자 (Cloudflare Web Analytics), 메인 and 로그아웃.
+
+- **새로 들어옴** — candidates (admin entries, CSV, user reports): [공개] [버리기], 신규 등록, and [한꺼번에 공개]: the candidates
+  that already have coordinates, ticked in an in-page dialog, published through the same path as one publish
+  (`/api/publish-many`), with each row's result shown.
+- **확인 필요** — public cafes whose pin does not match Kakao (checked live, `/cafe-check` per cafe): [카카오 좌표로] moves the pin
+  to the Kakao location, 카카오맵 link when the place was found.
+- **공개 중** — public cafes: [내리기].
+- **내린 것** — removed cafes: [되살리기] [완전 삭제].
+- **오류 제보** — error reports with the answer box (the answer shows in the reporter's 'my reports').
+- **공지** — the main notice.
+- **CSV** — CSV import (new cafes only, as candidates).
+
+Coordinates are filled from the address in the form (`/api/geocode`, admin only); changing the address clears them, and
+the form requires coordinates before a new cafe is added (save stays disabled while a save runs, and a failed publish
+is retried without adding again). Coordinates outside South Korea (lat 33–39, lng 124–132) are refused on save, and the
+server refuses an edit that changes the address while keeping the stored coordinates.
 
 Report intake (`/api/submit`): an address equal (spaces ignored) to a public or waiting cafe is refused (409 "이미 등록된 카페입니다").
-Otherwise the server looks the address up once on Kakao (address search only; the typed name is never sent); if the hit names the address's district (…시/군/구), lat/lng are stored and the
-admin memo says `coords: kakao address, <matched address>`. A miss, other district, timeout, error or unset key stores nothing.
-Reports stay candidates — nothing is published automatically.
+The report is stored as typed, without coordinates — nothing is sent to Kakao from a report; the coordinates come from the
+admin form's lookup. Reports stay candidates — nothing is published automatically.
 
 Geocoding = `server/geocode.js`, the one place the provider lives (Kakao Local). The key is the Pages secret `KAKAO_REST_KEY`
-(owner's Mac: `~/.config/secrets/kakao-rest-key`), sent only in the Authorization header. Without it intake skips the fill and
-`/api/geocode` answers 503.
+(owner's Mac: `~/.config/secrets/kakao-rest-key`), sent only in the Authorization header. Used by the admin form's coordinate
+lookup (`/api/geocode`) and the pin checks (`/cafe-check`, admin watch). Without it `/api/geocode` answers 503.
 
 ## Admin watch (owner's Mac)
 

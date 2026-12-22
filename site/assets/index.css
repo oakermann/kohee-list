@@ -590,9 +590,6 @@ footer {
     background 0.05s ease,
     transform 0.05s ease;
 }
-#nearby-btn:not(:disabled):hover {
-  background: rgba(26, 26, 26, 0.06);
-}
 #nearby-btn:not(:disabled):active {
   background: rgba(26, 26, 26, 0.14);
   transform: translate(1px, 1px);

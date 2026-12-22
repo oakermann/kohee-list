@@ -32,6 +32,8 @@ export const ERROR_MESSAGES = {
   COORDS_REQUIRED: "좌표(위도·경도)가 있어야 공개할 수 있습니다.",
   COORDS_OUT_OF_RANGE:
     "좌표가 한국 밖입니다. 위도·경도가 서로 바뀌었거나 같은 값인지 확인해 주세요.",
+  COORDS_STALE:
+    "주소가 바뀌었는데 좌표가 예전 그대로입니다. '주소로 좌표 찾기'로 새 좌표를 넣거나 비우세요.",
 };
 
 export async function jsonApi(path, options = {}) {
@@ -224,16 +226,19 @@ export function openNaverMapForCafe(cafe) {
   else window.open(webUrl, "_blank", "noopener");
 }
 
-// Web Share with the cafe's Naver Map link (stored place first), else copy the text.
+// Web Share, else copy — both carry the link back to our own page (?cafe= opens that cafe there).
+// A cancelled share sheet (AbortError) is not an error: it returns "cancelled".
 export async function shareCafe(cafe) {
-  const text = `[코히 리스트] ${cafe.name}\n주소: ${cafe.address}`;
+  const link = `${location.origin}/?cafe=${encodeURIComponent(cafe.id)}`;
+  const text = `[코히 리스트] ${cafe.name}\n주소: ${cafe.address}\n${link}`;
   if (navigator.share) {
-    await navigator.share({
-      title: "코히 리스트 공유",
-      text,
-      url: naverWebUrl(cafe),
-    });
-    return "shared";
+    try {
+      await navigator.share({ title: "코히 리스트 공유", text, url: link });
+      return "shared";
+    } catch (error) {
+      if (error?.name === "AbortError") return "cancelled";
+      throw error;
+    }
   }
   if (navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(text);
