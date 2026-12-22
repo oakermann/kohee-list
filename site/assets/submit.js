@@ -13,9 +13,13 @@ function clear(ids) {
   });
 }
 
-async function send(msgId, path, payload, doneText, fieldIds) {
+// The button is disabled while its request runs, so two or three fast clicks send one report.
+async function send(btnId, msgId, path, payload, doneText, fieldIds) {
+  const btn = $(btnId);
+  if (btn.disabled) return false;
   // Buttons are type=button, so the fields' `required` only works through this (else the server gets empty reports).
   if (!fieldIds.every((id) => $(id).reportValidity())) return false;
+  btn.disabled = true;
   $(msgId).textContent = "보내는 중...";
   try {
     await postJson(path, { ...payload, client_id: clientId() });
@@ -25,11 +29,14 @@ async function send(msgId, path, payload, doneText, fieldIds) {
   } catch (error) {
     $(msgId).textContent = error.message;
     return false;
+  } finally {
+    btn.disabled = false;
   }
 }
 
 $("submit-btn").addEventListener("click", async () => {
   const sent = await send(
+    "submit-btn",
     "msg",
     "/submit",
     {
@@ -50,6 +57,7 @@ $("submit-btn").addEventListener("click", async () => {
 
 $("error-submit-btn").addEventListener("click", () =>
   send(
+    "error-submit-btn",
     "error-msg",
     "/error-report",
     {

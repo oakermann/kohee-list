@@ -224,16 +224,19 @@ export function openNaverMapForCafe(cafe) {
   else window.open(webUrl, "_blank", "noopener");
 }
 
-// Web Share with the cafe's Naver Map link (stored place first), else copy the text.
+// Web Share, else copy — both carry the link back to our own page (?cafe= opens that cafe there).
+// A cancelled share sheet (AbortError) is not an error: it returns "cancelled".
 export async function shareCafe(cafe) {
-  const text = `[코히 리스트] ${cafe.name}\n주소: ${cafe.address}`;
+  const link = `${location.origin}/?cafe=${encodeURIComponent(cafe.id)}`;
+  const text = `[코히 리스트] ${cafe.name}\n주소: ${cafe.address}\n${link}`;
   if (navigator.share) {
-    await navigator.share({
-      title: "코히 리스트 공유",
-      text,
-      url: naverWebUrl(cafe),
-    });
-    return "shared";
+    try {
+      await navigator.share({ title: "코히 리스트 공유", text, url: link });
+      return "shared";
+    } catch (error) {
+      if (error?.name === "AbortError") return "cancelled";
+      throw error;
+    }
   }
   if (navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(text);

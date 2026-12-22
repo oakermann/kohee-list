@@ -15,6 +15,7 @@ import {
 let data = [];
 let selectedCategory = null;
 let nearbyMode = false;
+let dataFailed = false; // the /api/data load failed — its error stays on screen through searches and tabs
 
 // Ask only once: precise GPS is slow indoors and on PCs, and a location less than 1 minute old is reused.
 const GEO_OPTIONS = {
@@ -27,6 +28,11 @@ const GEO_UNRELIABLE_ACCURACY_M = 5000;
 // Actual "near me" radius. Cafes farther than this are not shown in nearby mode.
 // Tune this single value to widen/narrow the nearby search.
 const GEO_NEARBY_RADIUS_KM = 20;
+
+const LOAD_ERROR_LINES = [
+  "데이터를 불러오지 못했습니다.",
+  "잠시 후 다시 시도해 주세요.",
+];
 
 let lastPositionAccuracyM = null;
 
@@ -41,14 +47,22 @@ function tagSpan(className, text) {
   return item;
 }
 
-// '오커맨픽', then 'TOP100' (a category key with no filter tab), then the category tags.
+// '오커맨픽', then 'TOP100' (a category key with no filter tab), then the category tags —
+// the card chips and the labels a search word can match.
+function tagLabels(cafe) {
+  const labels = [];
+  if (cafe.oakerman_pick) labels.push("오커맨픽");
+  if (cafe.category.includes(TOP100)) labels.push(TAG_LABELS[TOP100]);
+  labels.push(...cafeCategories(cafe).map((tag) => TAG_LABELS[tag]));
+  return labels;
+}
+
 function fillTags(container, cafe) {
-  const tags = [
-    cafe.oakerman_pick && tagSpan("tag-small tag-pick", "오커맨픽"),
-    cafe.category.includes(TOP100) && tagSpan("tag-small", TAG_LABELS[TOP100]),
-    ...cafeCategories(cafe).map((key) => tagSpan("tag-small", CAT_MAP[key])),
-  ].filter(Boolean);
-  container.replaceChildren(...tags);
+  container.replaceChildren(
+    ...tagLabels(cafe).map((label) =>
+      tagSpan(label === "오커맨픽" ? "tag-small tag-pick" : "tag-small", label),
+    ),
+  );
 }
 
 function renderCenterMessage(lines) {
@@ -174,10 +188,8 @@ async function loadData() {
     data = await response.json();
   } catch (error) {
     console.error("cafe data load failed", error);
-    renderCenterMessage([
-      "데이터를 불러오지 못했습니다.",
-      "잠시 후 다시 시도해 주세요.",
-    ]);
+    dataFailed = true;
+    renderCenterMessage(LOAD_ERROR_LINES);
     return;
   }
   render();
@@ -186,25 +198,82 @@ async function loadData() {
   if (linked) openModal(linked);
 }
 
-// Search ranks, it does not filter.
+// Province names become their short form on both sides of a match, so 서울특별시 = 서울 and 제주도 = 제주.
+const PROVINCES = {
+  서울특별시: "서울",
+  부산광역시: "부산",
+  대구광역시: "대구",
+  인천광역시: "인천",
+  광주광역시: "광주",
+  대전광역시: "대전",
+  울산광역시: "울산",
+  세종특별자치시: "세종",
+  경기도: "경기",
+  강원특별자치도: "강원",
+  강원도: "강원",
+  충청북도: "충북",
+  충청남도: "충남",
+  전라북도: "전북",
+  전북특별자치도: "전북",
+  전라남도: "전남",
+  경상북도: "경북",
+  경상남도: "경남",
+  제주특별자치도: "제주",
+  제주도: "제주",
+};
+
+function shortProvince(text) {
+  let out = String(text || "").toLowerCase();
+  for (const [long, short] of Object.entries(PROVINCES))
+    out = out.replaceAll(long, short);
+  return out;
+}
+
+// Search ranks, it does not filter: a cafe matches only when EVERY word matches one of its name,
+// region, address, desc or tag labels, and the weakest word sets the rank.
 //
-// "서울" is the prefix of "서울역". A plain contains check cannot tell them apart, and every Seoul cafe's
-// address starts with "서울", so typing "서울" shows everything with the 서울역 cafes scattered
-// among them. Addresses have no station names (패스로스터리 is "서울 중구 ..."), so text alone
-// cannot tell which cafe is near that station. The only column that knows is region.
-//
-// So score by where it matched and show highest first. Typing "서울역" gathers cafes whose region
-// matches exactly at the top, and typing "서울" puts the 서울역 cafes before the other Seoul
-// cafes.
+// "서울" is the prefix of "서울역", and every Seoul cafe's address starts with "서울", so a plain
+// contains check cannot tell them apart and scatters the 서울역 cafes among all the Seoul ones.
+// Region is the only column that knows which is which, so an exact region match ranks first, a
+// region match after the name, an address match after that. Typing "서울역" gathers cafes whose
+// region matches exactly at the top; typing "서울" puts the 서울역 cafes before the other Seoul cafes.
 function matchScore(cafe, query) {
-  const lower = (value) => value.toLowerCase();
-  const region = lower(cafe.region);
-  if (region && region === query) return 5; // 서울역 == 서울역
-  if (lower(cafe.name).includes(query)) return 4;
-  if (region.includes(query)) return 3; // 서울 -> cafes in the 서울역 region
-  if (lower(cafe.address).includes(query)) return 2;
-  if (lower(cafe.desc).includes(query)) return 1;
-  return 0;
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return 1; // no words: every cafe lists, in data order
+  let weakest = Infinity;
+  for (const word of words) weakest = Math.min(weakest, wordScore(cafe, word));
+  return weakest;
+}
+
+// One word: exact region 5 · name 4 · region 3 · address 2 · desc or tag label 1.
+// The word is normalised like the cafe's fields, so 서울특별시 = 서울 and 제주도 = 제주 on both sides.
+function wordScore(cafe, rawWord) {
+  const word = shortProvince(rawWord);
+  const region = shortProvince(cafe.region);
+  const name = shortProvince(cafe.name);
+  const address = shortProvince(cafe.address);
+  const desc = shortProvince(cafe.desc);
+  let score = 0;
+  const hit = (rank, matched) => {
+    if (matched) score = Math.max(score, rank);
+  };
+  hit(5, region !== "" && region === word);
+  hit(4, name.includes(word));
+  hit(3, region.includes(word));
+  hit(2, address.includes(word));
+  hit(
+    1,
+    desc.includes(word) ||
+      tagLabels(cafe).some((label) => label.toLowerCase().includes(word)),
+  );
+  // "강남역" also finds the 강남 cafes: a word ending in 역 matches region and address without it.
+  if (word.endsWith("역") && word.length > 1) {
+    const bare = word.slice(0, -1);
+    hit(5, region === bare);
+    hit(3, region.includes(bare));
+    hit(2, address.includes(bare));
+  }
+  return score;
 }
 
 const inSelectedCategory = (cafe) =>
@@ -236,12 +305,6 @@ function renderNearby() {
 }
 
 function renderSearch(query) {
-  if (!query && selectedCategory === null) {
-    return renderCenterMessage([
-      "카테고리를 선택하거나",
-      "카페명 또는 주소를 검색해 보세요.",
-    ]);
-  }
   const filtered = data
     .filter((cafe) => matchScore(cafe, query) > 0 && inSelectedCategory(cafe))
     .sort((left, right) => matchScore(right, query) - matchScore(left, query));
@@ -252,8 +315,10 @@ function renderSearch(query) {
 }
 
 function render() {
+  // The load error stays on screen: typing or picking a tab must not swap it for "no results".
+  if (dataFailed) return renderCenterMessage(LOAD_ERROR_LINES);
   if (nearbyMode) renderNearby();
-  else renderSearch($("search").value.toLowerCase().trim());
+  else renderSearch($("search").value);
 }
 
 function selectCategory(categoryKey) {

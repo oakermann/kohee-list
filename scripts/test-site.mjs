@@ -1,4 +1,5 @@
 // Static screen check: do the ids the page JS looks for exist in its HTML, privacy policy link, header promises, Naver Map links.
+// Then the screen behaviour: a fake browser runs the page modules — search, load error, share, submit button.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { naverQuery, naverWebUrl } from "../site/assets/common.js";
@@ -23,7 +24,7 @@ for (const page of PAGES) {
   );
 }
 
-for (const page of [...PAGES, "privacy"]) {
+for (const page of [...PAGES, "privacy", "404"]) {
   const html = read(`site/${page}.html`);
   assert.match(
     html,
@@ -86,3 +87,447 @@ assert.match(
   naverWebUrl({ name: "x", address: "서울", naver_url: "javascript:alert(1)" }),
   /^https:\/\/map\.naver\.com\/p\/search\//,
 );
+
+// ---- Screen behaviour: a fake browser for the page modules ----
+
+const textOf = (node) => (typeof node === "string" ? node : node.textContent);
+
+// The few DOM pieces the page modules touch: elements with text, classes, listeners, fetch.
+class El {
+  constructor(tag = "div") {
+    this.tagName = tag;
+    this.children = [];
+    this.parentNode = null;
+    this.className = "";
+    this.dataset = {};
+    this.style = {};
+    this.listeners = {};
+    this.value = "";
+    this.checked = false;
+    this.disabled = false;
+    this.hidden = false;
+    this.open = false;
+    this.id = "";
+    this.name = "";
+    this.type = "";
+    this.innerText = "";
+    this._text = "";
+    const classes = () => this.className.split(/\s+/).filter(Boolean);
+    this.classList = {
+      contains: (name) => classes().includes(name),
+      toggle: (name, force) => {
+        const set = new Set(classes());
+        const on = force === undefined ? !set.has(name) : force;
+        if (on) set.add(name);
+        else set.delete(name);
+        this.className = [...set].join(" ");
+        return on;
+      },
+    };
+  }
+  get textContent() {
+    return this._text + this.children.map(textOf).join("");
+  }
+  set textContent(value) {
+    this._text = String(value);
+    this.children = [];
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      this.children.push(node);
+      if (node instanceof El) node.parentNode = this;
+    }
+  }
+  appendChild(node) {
+    this.append(node);
+    return node;
+  }
+  replaceChildren(...nodes) {
+    this.children = [];
+    this._text = "";
+    this.append(...nodes);
+  }
+  setAttribute(name, value) {
+    this[name === "id" ? "id" : `attr-${name}`] = String(value);
+  }
+  addEventListener(type, fn) {
+    (this.listeners[type] ||= []).push(fn);
+  }
+  closest(selector) {
+    const match = SELECTORS[selector] || (() => false);
+    let node = this;
+    while (node) {
+      if (match(node)) return node;
+      node = node.parentNode;
+    }
+    return null;
+  }
+  showModal() {
+    this.open = true;
+  }
+  close() {
+    this.open = false;
+  }
+  reportValidity() {
+    return true;
+  }
+}
+
+const SELECTORS = {
+  ".tab": (el) => el.classList.contains("tab"),
+  ".cafe-card[data-cafe-id]": (el) =>
+    el.classList.contains("cafe-card") && el.dataset.cafeId !== undefined,
+};
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// One scenario's globals: document, location, navigator, fetch, alerts. dataOk false = /data answers 500.
+function installEnv({ data = [], dataOk = true, submitReply = null } = {}) {
+  const alerts = [];
+  const fetchCalls = [];
+  const made = [];
+  const byId = new Map();
+  const doc = {
+    createElement: (tag) => {
+      const el = new El(tag);
+      made.push(el);
+      return el;
+    },
+    getElementById: (id) => {
+      if (!byId.has(id)) {
+        const el = new El("div");
+        el.id = id;
+        byId.set(id, el);
+      }
+      return byId.get(id);
+    },
+    querySelectorAll: (selector) =>
+      made.filter((el) => (SELECTORS[selector] || (() => false))(el)),
+    addEventListener: () => {},
+  };
+  globalThis.document = doc;
+  globalThis.location = {
+    search: "",
+    href: "http://127.0.0.1:8788/",
+    origin: "http://127.0.0.1:8788",
+    reload() {},
+  };
+  globalThis.window = {
+    scrollTo() {},
+    open() {},
+    addEventListener() {},
+    removeEventListener() {},
+    location: { href: "", replace() {} },
+  };
+  globalThis.alert = (message) => alerts.push(message);
+  globalThis.localStorage = {
+    store: new Map(),
+    getItem(key) {
+      return this.store.has(key) ? this.store.get(key) : null;
+    },
+    setItem(key, value) {
+      this.store.set(key, String(value));
+    },
+    removeItem(key) {
+      this.store.delete(key);
+    },
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    writable: true,
+    value: {
+      userAgent: "test",
+      geolocation: {
+        getCurrentPosition: (ok) =>
+          ok({ coords: { latitude: 37.5, longitude: 127, accuracy: 25 } }),
+      },
+    },
+  });
+  globalThis.fetch = (url) => {
+    fetchCalls.push(url);
+    if (url === "/api/data")
+      return Promise.resolve(
+        dataOk
+          ? { ok: true, status: 200, json: async () => data }
+          : { ok: false, status: 500, json: async () => [] },
+      );
+    if (url === "/api/notice")
+      return Promise.resolve({ ok: true, status: 200, text: async () => "" });
+    return Promise.resolve(
+      submitReply || {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true }),
+      },
+    );
+  };
+  return {
+    alerts,
+    fetchCalls,
+    $: (id) => doc.getElementById(id),
+    fire: (el, type, event = {}) =>
+      (el.listeners[type] || []).map((fn) => fn(event)),
+  };
+}
+
+const fixture = (over) => ({
+  id: "cafe_1",
+  name: "테스트 카페",
+  address: "서울 중구 테스트로 1",
+  desc: "테스트",
+  lat: 37.5,
+  lng: 127,
+  signature: [],
+  beanShop: "",
+  instagram: "",
+  naver_url: "",
+  region: "",
+  category: [],
+  oakerman_pick: false,
+  updated_at: "2026-12-11T00:00:00.000Z",
+  ...over,
+});
+
+// Live-like rows (2026-12-22 /api/data): region = a station name, addresses mix 서울 / 부산광역시 / 제주특별자치도.
+const CAFES = [
+  fixture({
+    id: "c1",
+    name: "패스로스터스",
+    address: "서울 용산구 소월로2길 37 1층",
+    region: "서울역",
+    category: ["drip", "decaf"],
+    oakerman_pick: true,
+    desc: "국가대표 라테 아티스트가 운영하는 서울역 근처 로스터리.",
+  }),
+  fixture({
+    id: "c2",
+    name: "보난자 커피",
+    address: "서울 성동구 연무장3길 9 가동 1층",
+    region: "성수역",
+    category: ["drip", "dessert"],
+    desc: "2006년 베를린에서 시작한 보난자커피의 성수 매장.",
+  }),
+  fixture({
+    id: "c3",
+    name: "브루잉세레모니",
+    address: "서울 성동구 연무장5가길 22-1 1층",
+    region: "성수역",
+    category: ["drip", "top100"],
+    desc: "2026 아시아·퍼시픽 100대 커피숍 58위.",
+  }),
+  fixture({
+    id: "c4",
+    name: "지엠엘 도산",
+    address: "서울 강남구 언주로164길 38-2",
+    region: "압구정로데오역",
+    category: ["top100"],
+    desc: "지엠엘(GML)은 2026 아시아·퍼시픽 100대 커피숍 92위.",
+  }),
+  fixture({
+    id: "c5",
+    name: "카테고릭 신세계백화점 강남점",
+    address: "서울 서초구 신반포로 176 신세계백화점 강남점 11층",
+    region: "고속터미널역",
+    desc: "신세계백화점 강남점 11층 카페.",
+  }),
+  fixture({
+    id: "c6",
+    name: "커피파인더",
+    address: "제주특별자치도 제주시 서광로32길 20",
+    category: ["top100"],
+    desc: "2026 아시아·퍼시픽 100대 커피숍 82위, 제주에서 유일하게 오른 카페.",
+  }),
+  fixture({
+    id: "c7",
+    name: "음파",
+    address: "제주 제주시 관덕로4길 6 1층",
+    desc: "제주 원도심 관덕정 옆 LP 카페.",
+  }),
+  fixture({
+    id: "c8",
+    name: "상록수 라이트로스팅하우스",
+    address: "부산 수영구 광안해변로 19 4층",
+    region: "남천역",
+    category: ["espresso", "drip", "decaf"],
+    desc: "광안리 바닷가 건물 4층 라이트 로스팅 로스터리.",
+  }),
+  fixture({
+    id: "c9",
+    name: "블랙업커피 서면본점",
+    address: "부산광역시 부산진구 서전로10번길 41",
+    region: "서면역",
+    category: ["drip", "top100"],
+    desc: "2026 아시아·퍼시픽 100대 커피숍 100위.",
+  }),
+  fixture({
+    id: "c10",
+    name: "카페 사랑으로",
+    address: "경기 수원시 팔달구 화서문로 64 4층",
+    desc: "행궁동 디저트 카페로, 흑임자라떼와 생크림 케이크를 낸다.",
+  }),
+];
+
+// Type a query, then read the list as cafe ids (or its message when nothing matches).
+const searchIds = (env, query) => {
+  const search = env.$("search");
+  search.value = query;
+  env.fire(search, "input");
+  return env
+    .$("list")
+    .children.filter((card) => card.classList.contains("cafe-card"))
+    .map((card) => card.dataset.cafeId);
+};
+const listText = (env) => env.$("list").textContent;
+const sorted = (ids) => [...ids].sort();
+
+{
+  const env = installEnv({ data: CAFES });
+  await import("../site/assets/index.js?case=load");
+  await settle();
+  // No category, no query: every cafe lists (the empty-state branch is gone), in data order.
+  assert.deepEqual(
+    env.$("list").children.map((card) => card.dataset.cafeId),
+    CAFES.map((cafe) => cafe.id),
+  );
+  // Province names normalise on both sides: 서울특별시 = 서울, 제주도 = 제주.
+  assert.deepEqual(
+    sorted(searchIds(env, "서울특별시")),
+    sorted(searchIds(env, "서울")),
+  );
+  assert.deepEqual(sorted(searchIds(env, "서울")), [
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "c5",
+  ]);
+  assert.deepEqual(
+    sorted(searchIds(env, "제주도")),
+    sorted(searchIds(env, "제주")),
+  );
+  assert.deepEqual(sorted(searchIds(env, "제주")), ["c6", "c7"]);
+  // A word ending in 역 finds the same set without the 역.
+  assert.deepEqual(sorted(searchIds(env, "강남역")), ["c4", "c5"]);
+  assert.deepEqual(
+    sorted(searchIds(env, "강남역")),
+    sorted(searchIds(env, "강남")),
+  );
+  // Every word must match; the exact region match ranks first.
+  assert.deepEqual(searchIds(env, "성수 디저트"), ["c2"]);
+  assert.deepEqual(sorted(searchIds(env, "서울 드립")), ["c1", "c2", "c3"]);
+  assert.equal(searchIds(env, "서울역")[0], "c1");
+  // Tag labels: TOP100 and 오커맨픽.
+  assert.deepEqual(sorted(searchIds(env, "TOP100")), ["c3", "c4", "c6", "c9"]);
+  assert.deepEqual(searchIds(env, "오커맨픽"), ["c1"]);
+  // A nonsense word finds none.
+  assert.deepEqual(searchIds(env, "ㅗㅜㅑzq"), []);
+  assert.match(listText(env), /조건에 맞는 결과가 없습니다/);
+}
+
+{
+  const env = installEnv({ dataOk: false });
+  await import("../site/assets/index.js?case=fail");
+  await settle();
+  assert.match(listText(env), /데이터를 불러오지 못했습니다/);
+  // Typing or picking a tab keeps the load error, never "no results".
+  searchIds(env, "서울");
+  assert.match(listText(env), /데이터를 불러오지 못했습니다/);
+  assert.doesNotMatch(listText(env), /조건에 맞는 결과가 없습니다/);
+  env.fire(env.$("tabs").children[0], "click");
+  assert.match(listText(env), /데이터를 불러오지 못했습니다/);
+}
+
+{
+  const env = installEnv({ data: CAFES });
+  await import("../site/assets/index.js?case=share");
+  await settle();
+  const card = env.$("list").children[0];
+  env.fire(env.$("list"), "click", { target: card });
+  assert.equal(env.$("cafe-sheet").open, true);
+  const link = `http://127.0.0.1:8788/?cafe=${card.dataset.cafeId}`;
+  // Web Share carries the link back to our own page.
+  let payload = null;
+  globalThis.navigator.share = async (p) => {
+    payload = p;
+  };
+  await env.$("btn-share").onclick();
+  assert.equal(payload.url, link);
+  assert.ok(payload.text.includes(link));
+  assert.deepEqual(env.alerts, []);
+  // A cancelled share sheet shows nothing.
+  globalThis.navigator.share = async () => {
+    throw Object.assign(new Error("cancelled"), { name: "AbortError" });
+  };
+  await env.$("btn-share").onclick();
+  assert.deepEqual(env.alerts, []);
+  // Other errors still show.
+  globalThis.navigator.share = async () => {
+    throw new Error("boom");
+  };
+  await env.$("btn-share").onclick();
+  assert.deepEqual(env.alerts, ["boom"]);
+  // Without Web Share the text is copied, link included.
+  globalThis.navigator.share = undefined;
+  let copied = "";
+  globalThis.navigator.clipboard = {
+    writeText: async (text) => {
+      copied = text;
+    },
+  };
+  env.alerts.length = 0;
+  await env.$("btn-share").onclick();
+  assert.ok(copied.includes(link));
+  assert.deepEqual(env.alerts, ["클립보드에 복사되었습니다."]);
+}
+
+{
+  // Two or three fast clicks send one request: the button is disabled while the request runs.
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const env = installEnv({ submitReply: gate });
+  await import("../site/assets/submit.js?case=submit");
+  const btn = env.$("submit-btn");
+  env.$("name").value = "테스트 카페";
+  env.$("address").value = "서울 테스트로 1";
+  const clicks = [
+    env.fire(btn, "click"),
+    env.fire(btn, "click"),
+    env.fire(btn, "click"),
+  ];
+  assert.equal(btn.disabled, true);
+  assert.equal(env.fetchCalls.filter((url) => url === "/api/submit").length, 1);
+  release({ ok: true, status: 200, json: async () => ({ ok: true }) });
+  await Promise.all(clicks);
+  await settle();
+  assert.equal(btn.disabled, false);
+  assert.equal(
+    env.$("msg").textContent,
+    "제보를 받았습니다. 운영진이 확인한 뒤 사이트에 올립니다.",
+  );
+}
+
+{
+  // The failure path re-enables the button too, and shows the server's words.
+  const env = installEnv({
+    submitReply: {
+      ok: false,
+      status: 500,
+      json: async () => ({ ok: false, error: "서버 오류" }),
+    },
+  });
+  await import("../site/assets/submit.js?case=fail");
+  const btn = env.$("error-submit-btn");
+  env.fire(btn, "click");
+  env.fire(btn, "click");
+  await settle();
+  assert.equal(
+    env.fetchCalls.filter((url) => url === "/api/error-report").length,
+    1,
+  );
+  assert.equal(btn.disabled, false);
+  assert.equal(env.$("error-msg").textContent, "서버 오류");
+}
+
+console.log("[site] behaviour ok");
