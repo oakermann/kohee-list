@@ -104,7 +104,8 @@
             ☆
           </button>
         </div>
-        <h2 id="m-name" class="modal-title"></h2>
+        <!-- Takes the focus on open; else the star gets it, with a big focus box -->
+        <h2 id="m-name" class="modal-title" tabindex="-1" autofocus></h2>
         <div id="m-desc" class="modal-copy"></div>
         <div class="modal-actions">
           <button id="btn-map" class="modal-btn">📍 네이버 지도 보기</button>
