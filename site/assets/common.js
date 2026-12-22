@@ -32,6 +32,8 @@ export const ERROR_MESSAGES = {
   COORDS_REQUIRED: "좌표(위도·경도)가 있어야 공개할 수 있습니다.",
   COORDS_OUT_OF_RANGE:
     "좌표가 한국 밖입니다. 위도·경도가 서로 바뀌었거나 같은 값인지 확인해 주세요.",
+  COORDS_STALE:
+    "주소가 바뀌었는데 좌표가 예전 그대로입니다. '주소로 좌표 찾기'로 새 좌표를 넣거나 비우세요.",
 };
 
 export async function jsonApi(path, options = {}) {

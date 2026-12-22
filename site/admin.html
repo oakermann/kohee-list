@@ -117,7 +117,8 @@
     </main>
 
     <dialog id="cafe-dialog">
-      <form id="cafe-form" method="dialog">
+      <!-- No method="dialog": 저장 submits, the submit handler saves and closes the dialog only after a success. -->
+      <form id="cafe-form">
         <div class="dialog-head">
           <h2 id="form-title">카페</h2>
           <span id="form-note" class="note"></span>
@@ -200,10 +201,8 @@
           /></label>
         </div>
         <div class="dialog-foot">
-          <button class="btn" value="cancel" formnovalidate type="submit">
-            닫기
-          </button>
-          <button id="form-save" class="btn primary" type="button">저장</button>
+          <button id="form-close" class="btn" type="button">닫기</button>
+          <button id="form-save" class="btn primary" type="submit">저장</button>
         </div>
       </form>
     </dialog>

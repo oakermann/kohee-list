@@ -443,14 +443,33 @@ function collectForm() {
   };
 }
 
+// 저장 adds then publishes (add mode and coordinate-less candidates). Coordinates are required before the
+// first /add: without them /add succeeds, /publish fails, and every retry would add another copy. The id is
+// kept after a successful add, so a retry after a failed publish refreshes and publishes the same row.
 async function saveForm() {
-  if (!$("cafe-form").reportValidity()) return;
+  if ($("form-save").disabled) return; // Enter while a save runs does nothing
   const payload = collectForm();
   const { mode } = state.form;
-  let { id } = state.form;
-  if (mode === "add") id = (await postJson("/add", payload)).id;
-  else await postJson("/edit", { ...payload, id });
-  if (mode !== "edit") await postJson("/publish", { id });
+  if (mode !== "edit" && !hasCoords(payload)) {
+    $("geo-msg").textContent =
+      "공개하려면 좌표가 필요합니다 — '주소로 좌표 찾기'를 누르거나 직접 넣어 주세요";
+    return;
+  }
+  setSaving(true);
+  let id;
+  try {
+    if (mode === "edit") {
+      id = state.form.id;
+      await postJson("/edit", { ...payload, id });
+    } else {
+      if (!state.form.id) state.form.id = (await postJson("/add", payload)).id;
+      else await postJson("/edit", { ...payload, id: state.form.id });
+      id = state.form.id;
+      await postJson("/publish", { id });
+    }
+  } finally {
+    setSaving(false);
+  }
   $("cafe-dialog").close();
   await reload();
   // A fixed pin leaves 확인 필요 right away.
@@ -458,6 +477,10 @@ async function saveForm() {
     await checkOne(state.cafes.find((c) => c.id === id));
     renderList();
   }
+}
+
+function setSaving(saving) {
+  $("form-save").disabled = saving;
 }
 
 async function geocode() {
@@ -628,8 +651,19 @@ function bind(id, fn) {
 function bindEvents() {
   $("login-pane").addEventListener("submit", login);
   $("search").addEventListener("input", renderList);
+  // Enter in a field submits the form (저장); the dialog closes only after a successful save.
+  $("cafe-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    guarded(saveForm)();
+  });
+  $("form-close").addEventListener("click", () => $("cafe-dialog").close());
+  // The old pin belongs to the old address — a changed address never saves with the stored coordinates.
+  $("cafe-address").addEventListener("input", () => {
+    $("cafe-lat").value = "";
+    $("cafe-lng").value = "";
+    $("geo-msg").textContent = "";
+  });
   bind("new-cafe-btn", () => openForm("add"));
-  bind("form-save", saveForm);
   bind("bulk-publish-btn", openBulk);
   bind("bulk-confirm", bulkPublish);
   bind("recheck-btn", runCheck);

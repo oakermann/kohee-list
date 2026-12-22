@@ -1,8 +1,9 @@
 // Address and place lookups. The provider (Kakao Local) lives in this file alone; callers pass the REST key
 // (Pages secret KAKAO_REST_KEY on the server, ~/.config/secrets/kakao-rest-key on the owner's Mac).
-// Shared by the Pages functions (admin fill, report intake) and scripts/admin-watch.mjs.
+// Shared by the admin form's coordinate lookup (geocode, /api/geocode), the pin checks (health.js) and
+// scripts/admin-watch.mjs. A visitor's report never goes through here.
 const KAKAO_LOCAL = "https://dapi.kakao.com/v2/local/search";
-const GEOCODE_TIMEOUT_MS = 4000;
+const GEOCODE_TIMEOUT_MS = 4000; // give up on the geocoder after this
 export const GEOCODE_QUERY_MAX = 80;
 const PLACE_RADIUS_M = 300; // a listed place this close to the address point is the cafe
 const NAME_OVERLAP_MIN = 0.5; // bigram overlap (Dice) for two spellings of one name
@@ -17,18 +18,6 @@ function searchQuery(address) {
     .replace(/(\S(?:로|길)) (\d+번?[가-힣]?길)/g, "$1$2");
   const road = plain.match(/^.*?\S(?:로|길) \d+(?:-\d+)?(?= |$)/);
   return (road ? road[0] : plain).slice(0, GEOCODE_QUERY_MAX);
-}
-
-// District words (…시/군/구) of an address — a hit is trusted only when it names one of them.
-function districts(address) {
-  return String(address || "")
-    .split(/[\s,()]+/)
-    .filter((word) => /^\S+[시군구]$/.test(word) && word.length >= 2);
-}
-
-export function matchesDistrict(address, label) {
-  const words = districts(address);
-  return words.length > 0 && words.some((word) => String(label).includes(word));
 }
 
 // Same cafe name? Spaces/punctuation ignored; containment (branch suffixes) or bigram overlap ("공지 카페" = "카페공지").

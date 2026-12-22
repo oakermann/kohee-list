@@ -2,11 +2,7 @@
 //   public = status 'approved' AND deleted_at IS NULL  (the only condition for showing on the site)
 //   candidate = status 'candidate' — admin entries, CSV, user reports (with client_id)
 //   removed = deleted_at set — discarded reports, unpublished cafes. Restoring returns the original status.
-import {
-  GEOCODE_QUERY_MAX,
-  geocodeAddress,
-  matchesDistrict,
-} from "./geocode.js";
+import { GEOCODE_QUERY_MAX, geocodeAddress } from "./geocode.js";
 import {
   HttpError,
   addressKey,
@@ -226,24 +222,8 @@ async function assertNewAddress(env, address) {
   }
 }
 
-// Coordinates for a report, only when the hit names the address's district. Nothing is published by this;
-// the admin still checks and publishes. A failed lookup leaves the report as before (no coordinates).
-async function coordsFromAddress(address, key) {
-  if (!key) return {};
-  let hit;
-  try {
-    hit = await geocodeAddress(address, key);
-  } catch (error) {
-    console.error("report geocode failed", error.message);
-    return {};
-  }
-  if (!hit || !matchesDistrict(address, hit.label) || outsideKorea(hit)) {
-    return {};
-  }
-  const memo = cleanText(`coords: kakao address, ${hit.label}`, 500);
-  return { lat: hit.lat, lng: hit.lng, memo };
-}
-
+// A report is stored as typed: duplicate check only, still a candidate. The coordinates come later, from the
+// admin form's address lookup — a visitor's report never reaches Kakao.
 export async function submitCafe(req, env) {
   const body = await readJson(req);
   const clientId = cleanClientId(body.client_id);
@@ -258,10 +238,7 @@ export async function submitCafe(req, env) {
   );
   await assertUnderDailyCap(env, "cafes");
   await assertNewAddress(env, cafe.address);
-  Object.assign(
-    cafe,
-    await coordsFromAddress(cafe.address, env.KAKAO_REST_KEY),
-  );
+  // Nothing goes to Kakao from a report: the stored coordinates are the admin form's job (openForm → geocode).
   const { id, statement } = insertCafeStatement(env, cafe, {
     client_id: clientId,
     reason: cleanText(body.reason, 1000),
@@ -318,6 +295,20 @@ export async function editCafe(req, env) {
   const existing = await findCafe(env, body.id);
   const cafe = normalizeCafe(body);
   if (existing.status === "approved") assertCoords(cafe);
+  // The form clears lat/lng when the address changes, so coordinates left untouched at a new address are the old
+  // pin — saving them would silently keep the cafe on the map at its previous place. Cleared (0) or new
+  // coordinates pass; only an unchanged, real pair at a changed address is refused.
+  const addressChanged =
+    addressKey(existing.address) !== addressKey(cafe.address);
+  const coordsUntouched =
+    cafe.lat === Number(existing.lat) && cafe.lng === Number(existing.lng);
+  if (addressChanged && coordsUntouched && hasValidCoords(cafe)) {
+    throw new HttpError(
+      400,
+      "주소가 바뀌었는데 좌표가 예전 그대로입니다 — '주소로 좌표 찾기'로 새 좌표를 넣거나 비우세요",
+      "COORDS_STALE",
+    );
+  }
   await env.DB.prepare(
     `UPDATE cafes SET ${CAFE_FIELDS.map((f) => `${f} = ?`).join(", ")}, updated_at = ?
      WHERE id = ?`,

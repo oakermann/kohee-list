@@ -64,8 +64,11 @@ let adminCookie = "";
 async function call(method, path, body, { cookie = adminCookie, raw } = {}) {
   const headers = { cookie };
   let payload;
-  if (raw !== undefined) payload = raw;
-  else if (body !== undefined) {
+  if (raw !== undefined) {
+    // Raw bodies get the JSON content type too (text routes ignore it); the JSON ones must pass readJson.
+    headers["content-type"] = "application/json";
+    payload = raw;
+  } else if (body !== undefined) {
     headers["content-type"] = "application/json";
     payload = JSON.stringify(body);
   }
@@ -135,6 +138,114 @@ const row = (id) =>
     (await call("GET", "/cafes", undefined, { cookie: "kohee_admin=1.abc" }))
       .status,
     401,
+  );
+}
+
+// ---- admin login limit: no IPs — one settings row counts the failures, privately ----
+{
+  const wrong = () =>
+    call("POST", "/admin/login", { password: "nope" }, { cookie: "" });
+  const counter = () =>
+    JSON.parse(
+      env.DB.raw
+        .prepare(
+          "SELECT value FROM settings WHERE key = 'admin_login_failures'",
+        )
+        .get()?.value || "null",
+    );
+  const setCounter = (value) =>
+    env.DB.raw
+      .prepare(
+        "UPDATE settings SET value = ? WHERE key = 'admin_login_failures'",
+      )
+      .run(JSON.stringify(value));
+  // The row is stored, but no response exposes it — only the notice is ever read back from settings.
+  assert.equal((await call("GET", "/notice")).body, "");
+
+  // Parallel guesses count atomically: the counter equals the number of 401s, never less.
+  const burst = await Promise.all(Array.from({ length: 25 }, wrong));
+  const statuses = burst.map((r) => r.status);
+  assert.ok(statuses.every((s) => s === 401 || s === 429));
+  const counted = counter();
+  assert.equal(counted.count, statuses.filter((s) => s === 401).length);
+  assert.ok(counted.count >= 20, `count ${counted.count}`);
+  assert.ok(counted.resetAt > Date.now());
+
+  // Locked: even the right password gets the 429 with a Korean message.
+  const locked = await call(
+    "POST",
+    "/admin/login",
+    { password: env.ADMIN_PASSWORD },
+    { cookie: "" },
+  );
+  assert.equal(locked.status, 429);
+  assert.match(locked.body.error, /로그인 시도가 많습니다/);
+
+  // The window ends: the next wrong password starts a fresh window at 1.
+  setCounter({ count: 20, resetAt: Date.now() - 1 });
+  assert.equal((await wrong()).status, 401);
+  const fresh = counter();
+  assert.equal(fresh.count, 1);
+  assert.ok(fresh.resetAt > Date.now());
+
+  // A correct login clears the row.
+  setCounter({ count: 3, resetAt: Date.now() + 60000 });
+  const ok = await call(
+    "POST",
+    "/admin/login",
+    { password: env.ADMIN_PASSWORD },
+    { cookie: "" },
+  );
+  assert.equal(ok.status, 200);
+  assert.equal(counter(), null);
+}
+
+// ---- bodies and cookies: malformed or non-object JSON is 400 everywhere, a broken cookie is simply not admin ----
+{
+  for (const raw of ["{", "nope", "null", "5", '"text"', "[1,2]"]) {
+    const res = await call("POST", "/submit", undefined, {
+      raw,
+      cookie: "",
+    });
+    assert.equal(res.status, 400, `bad body ${raw}`);
+    assert.equal(res.body.code, "VALIDATION_ERROR");
+  }
+  // Routes across the app answer the same 400 instead of failing as 500.
+  assert.equal(
+    (
+      await call("POST", "/admin/login", undefined, {
+        raw: "nope",
+        cookie: "",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await call("POST", "/publish", undefined, { raw: "null" })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await call("POST", "/error-report", undefined, {
+        raw: "[]",
+        cookie: "",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await call("POST", "/edit", undefined, { raw: "[1]" })).status,
+    400,
+  );
+  // A malformed cookie value is simply not admin — nothing decodes it.
+  const [, value] = adminCookie.split("=");
+  assert.equal(
+    (
+      await call("GET", "/admin/me", undefined, {
+        cookie: `kohee_admin=%zz.${value}`,
+      })
+    ).body.admin,
+    false,
   );
 }
 
@@ -258,7 +369,7 @@ const row = (id) =>
   env.DB.raw.exec("DELETE FROM cafes WHERE id LIKE 'cap-%'");
 }
 
-// ---- report intake: duplicate addresses refused, coordinates filled from the address when the district matches ----
+// ---- report intake: duplicate addresses refused; nothing goes to Kakao ----
 {
   const submit = (over) =>
     call(
@@ -284,67 +395,58 @@ const row = (id) =>
     "removed cafes do not block",
   );
 
-  let asked;
+  // A report sends nothing to Kakao, even with the key set — coordinates are the admin form's job.
+  let asked = 0;
   geocoder = async (url, init) => {
-    asked = { url, auth: init.headers.Authorization };
+    asked += 1;
     return geocodeHit(37.5446, 127.0557, "서울 성동구 성수이로 22")();
   };
-  const hit = row(
+  const report = row(
     (await submit({ address: "서울 성동구 성수이로 22 (성수동) 3층" })).body.id,
   );
   assert.deepEqual(
-    [hit.lat, hit.lng, hit.status],
-    [37.5446, 127.0557, "candidate"],
+    [asked, report.lat, report.lng, report.memo, report.status],
+    [0, 0, 0, "", "candidate"],
   );
-  assert.equal(hit.memo, "coords: kakao address, 서울 성동구 성수이로 22");
-  assert.equal(asked.auth, "KakaoAK test-kakao-key");
-  const sent = new URL(asked.url);
-  assert.equal(sent.pathname, "/v2/local/search/address.json");
-  assert.deepEqual(
-    [...sent.searchParams],
-    [["query", "서울 성동구 성수이로 22"]],
-  );
-
-  const noCoords = async (reply, address = "서울 성동구 성수이로 30") => {
-    geocoder = reply;
-    const res = await submit({ address });
-    assert.equal(res.status, 201);
-    return [row(res.body.id).lat, row(res.body.id).memo];
-  };
-  assert.deepEqual(await noCoords(NO_HIT), [0, ""], "miss");
-  assert.deepEqual(
-    await noCoords(
-      geocodeHit(35.1, 129.0, "부산 부산진구 성수로 31"),
-      "서울 성동구 성수이로 31",
-    ),
-    [0, ""],
-    "other district = ambiguous",
-  );
-  assert.deepEqual(
-    await noCoords(async () => {
-      throw new DOMException("timed out", "TimeoutError");
-    }, "서울 성동구 성수이로 32"),
-    [0, ""],
-    "timeout",
-  );
-  assert.deepEqual(
-    await noCoords(
-      async () => new Response("busy", { status: 429 }),
-      "서울 성동구 성수이로 33",
-    ),
-    [0, ""],
-    "geocoder refused",
-  );
-  delete env.KAKAO_REST_KEY;
-  assert.deepEqual(
-    await noCoords(async () => {
-      throw new Error("must not be called without a key");
-    }, "서울 성동구 성수이로 34"),
-    [0, ""],
-    "no key = no lookup",
-  );
-  env.KAKAO_REST_KEY = "test-kakao-key";
   geocoder = NO_HIT;
+}
+
+// ---- address change: the old pin must not ride along (the form clears lat/lng, the server refuses) ----
+{
+  const { id } = (
+    await call(
+      "POST",
+      "/add",
+      cafe({ name: "주소카페", address: "서울 중구 을지로 5" }),
+    )
+  ).body;
+  const edit = (over) => call("POST", "/edit", { id, ...cafe(over) });
+  // Same coordinates at a new address = the old pin untouched → 400.
+  const stale = await edit({ address: "서울 강남구 테헤란로 3" });
+  assert.deepEqual([stale.status, stale.body.code], [400, "COORDS_STALE"]);
+  // Coordinates cleared (0) pass — nothing stale to keep.
+  assert.equal(
+    (await edit({ address: "서울 강남구 테헤란로 3", lat: 0, lng: 0 })).status,
+    200,
+  );
+  // New coordinates at the new address pass (the 카카오 좌표로 path).
+  assert.equal(
+    (await edit({ address: "서울 강남구 테헤란로 3", lat: 37.5, lng: 127.1 }))
+      .status,
+    200,
+  );
+  // The same address (spaces ignored) with the same coordinates is an ordinary edit.
+  assert.equal(
+    (
+      await edit({
+        address: " 서울 강남구  테헤란로 3",
+        lat: 37.5,
+        lng: 127.1,
+        desc: "고침",
+      })
+    ).status,
+    200,
+  );
 }
 
 // ---- bulk publish: every row through the single publish path, one failure does not stop the rest ----

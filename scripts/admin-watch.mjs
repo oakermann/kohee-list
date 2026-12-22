@@ -135,7 +135,7 @@ async function readQueues() {
   const { stdout } = await promisify(execFile)(
     "npx",
     [
-      "wrangler",
+      "wrangler@4",
       "d1",
       "execute",
       "kohee-list",

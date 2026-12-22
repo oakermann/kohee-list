@@ -44,7 +44,17 @@ export async function readJson(req) {
   if (!(req.headers.get("content-type") || "").includes("application/json")) {
     throw new HttpError(415, "Expected JSON body");
   }
-  return req.json();
+  let body;
+  try {
+    body = await req.json();
+  } catch {
+    throw new HttpError(400, "Invalid JSON body");
+  }
+  // null, numbers, strings and arrays have no fields to read — refuse them here instead of failing inside a handler.
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new HttpError(400, "JSON body must be an object");
+  }
+  return body;
 }
 
 export function nowIso() {
@@ -127,7 +137,8 @@ export function safeEqual(a, b) {
 export function getCookie(req, key) {
   for (const part of (req.headers.get("cookie") || "").split(";")) {
     const [name, ...rest] = part.trim().split("=");
-    if (name === key) return decodeURIComponent(rest.join("="));
+    // The value is digits, dot and hex only — no decoding, so a malformed cookie simply fails the signature check.
+    if (name === key) return rest.join("=");
   }
   return "";
 }
