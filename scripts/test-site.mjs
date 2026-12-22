@@ -407,11 +407,12 @@ const sorted = (ids) => [...ids].sort();
   const env = installEnv({ data: CAFES });
   await import("../site/assets/index.js?case=load");
   await settle();
-  // No category, no query: every cafe lists (the empty-state branch is gone), in data order.
-  assert.deepEqual(
-    env.$("list").children.map((card) => card.dataset.cafeId),
-    CAFES.map((cafe) => cafe.id),
-  );
+  // No category, no query: no cafes, only the hint — also after a search is cleared.
+  assert.match(listText(env), /카테고리를 선택하거나/);
+  assert.deepEqual(searchIds(env, "  "), []);
+  assert.notEqual(searchIds(env, "서울").length, 0);
+  assert.deepEqual(searchIds(env, ""), []);
+  assert.match(listText(env), /카테고리를 선택하거나/);
   // Province names normalise on both sides: 서울특별시 = 서울, 제주도 = 제주.
   assert.deepEqual(
     sorted(searchIds(env, "서울특별시")),
@@ -468,6 +469,7 @@ const sorted = (ids) => [...ids].sort();
   const env = installEnv({ data: CAFES });
   await import("../site/assets/index.js?case=share");
   await settle();
+  searchIds(env, "서울"); // the first screen has no cards to click
   const card = env.$("list").children[0];
   env.fire(env.$("list"), "click", { target: card });
   assert.equal(env.$("cafe-sheet").open, true);

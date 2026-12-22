@@ -36,6 +36,12 @@ const LOAD_ERROR_LINES = [
   "잠시 후 다시 시도해 주세요.",
 ];
 
+// Owner's choice: the first screen shows no cafes, only this hint.
+const FIRST_SCREEN_LINES = [
+  "카테고리를 선택하거나",
+  "카페명 또는 주소를 검색해 보세요.",
+];
+
 let lastPositionAccuracyM = null;
 
 function cafeCategories(cafe) {
@@ -243,13 +249,11 @@ function shortProvince(text) {
 // region match after the name, an address match after that. The 역 word's bare fallback (강남역 →
 // 강남) is tried only when no loaded cafe has that station as its region (서울역: only its own
 // cafes) and the bare word is no province short name (부산역: no 부산-wide address list).
-function matchScore(cafe, query) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return 1; // no words: every cafe lists, in data order
-  let weakest = Infinity;
-  for (const word of words) weakest = Math.min(weakest, wordScore(cafe, word));
-  return weakest;
-}
+const TOP_SCORE = 5; // exact region
+
+// No words (a tab alone) = every cafe ranks the same and keeps the data order.
+const matchScore = (cafe, words) =>
+  Math.min(TOP_SCORE, ...words.map((word) => wordScore(cafe, word)));
 
 // One word: exact region 5 · name 4 · region 3 · address 2 · desc or tag label 1.
 // The word is normalised like the cafe's fields, so 서울특별시 = 서울 and 제주도 = 제주 on both sides.
@@ -263,7 +267,7 @@ function wordScore(cafe, rawWord) {
   const hit = (rank, matched) => {
     if (matched) score = Math.max(score, rank);
   };
-  hit(5, region !== "" && region === word);
+  hit(TOP_SCORE, region !== "" && region === word);
   hit(4, name.includes(word));
   hit(3, region.includes(word));
   hit(2, address.includes(word));
@@ -313,21 +317,25 @@ function renderNearby() {
   renderCafeCards(nearbyCafes);
 }
 
-function renderSearch(query) {
-  const filtered = data
-    .filter((cafe) => matchScore(cafe, query) > 0 && inSelectedCategory(cafe))
-    .sort((left, right) => matchScore(right, query) - matchScore(left, query));
-  if (!filtered.length) {
+function renderSearch(words) {
+  const ranked = data
+    .filter(inSelectedCategory)
+    .map((cafe) => ({ cafe, score: matchScore(cafe, words) }))
+    .filter(({ score }) => score > 0)
+    .sort((left, right) => right.score - left.score);
+  if (!ranked.length)
     return renderCenterMessage("조건에 맞는 결과가 없습니다.");
-  }
-  renderCafeCards(filtered);
+  renderCafeCards(ranked.map(({ cafe }) => cafe));
 }
 
+// What the list shows, first match wins: load error, near me, first screen, search or tab.
 function render() {
-  // The load error stays on screen: typing or picking a tab must not swap it for "no results".
   if (dataFailed) return renderCenterMessage(LOAD_ERROR_LINES);
-  if (nearbyMode) renderNearby();
-  else renderSearch($("search").value);
+  if (nearbyMode) return renderNearby();
+  const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length && !selectedCategory)
+    return renderCenterMessage(FIRST_SCREEN_LINES);
+  renderSearch(words);
 }
 
 function selectCategory(categoryKey) {
